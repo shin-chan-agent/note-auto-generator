@@ -247,7 +247,7 @@ def main():
 
         if latest != "OK":
             raise RuntimeError(
-                "最新情報チェックを通過できませんでした。"
+                "AI情報の整合性チェックを通過できませんでした。"
             )
 
         log_info(
