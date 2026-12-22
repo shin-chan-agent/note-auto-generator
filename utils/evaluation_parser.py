@@ -36,8 +36,15 @@ def extract_improvements(text):
         return ""
 
     improvements = m.group(1).strip()
+    normalized = re.sub(r"[\s　・。:：]", "", improvements)
 
-    if improvements == "なし":
+    if normalized.lower() in {
+        "なし",
+        "改善点なし",
+        "該当なし",
+        "特になし",
+        "ありません",
+    }:
         return ""
 
     return improvements
