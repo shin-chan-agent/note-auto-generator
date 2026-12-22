@@ -79,6 +79,10 @@ def get_article_knowledge(service_ids):
         result[service_id] = {
             "name": service.get("name"),
             "updated_at": service.get("updated_at"),
+            "verification_status": service.get(
+                "verification_status",
+                "unverified",
+            ),
 
             "models": [
                 {
@@ -417,12 +421,15 @@ def merge_service(
         else:
             current[key] = value
 
-    for section in LIST_FIELDS:
-
-        mark_missing_items(
-            current.get(section, []),
-            service_data.get(section, []),
-        )
+    # モデルの学習済み知識だけで更新した場合、一覧の網羅性を保証できない。
+    # 出力に含まれなかった項目を「提供終了」と誤判定しないよう、
+    # missing_countの加算・discontinued判定を行わない。
+    if service_data.get("verification_mode") != "model_knowledge_only":
+        for section in LIST_FIELDS:
+            mark_missing_items(
+                current.get(section, []),
+                service_data.get(section, []),
+            )
 
     current["update_failed"] = False
 
