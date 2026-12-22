@@ -1,8 +1,8 @@
-Note AI Agent
+#Note AI Agent
 
 Gemini APIとGitHub Actionsを使って、AI関連のnote記事を自動生成するシステムです。
 
-主な機能
+##主な機能
 
 - AI関連note記事の自動生成
 - テーマ×切り口の自動選択
@@ -16,23 +16,23 @@ Gemini APIとGitHub Actionsを使って、AI関連のnote記事を自動生成�
 - 完成・エラー時のメール通知
 - GitHub Actionsによる自動実行
 
-必要なもの
+##必要なもの
 
 - GitHubアカウント
 - Gemini APIキー
 - SMTP対応のメールアカウント
 
-1. リポジトリを用意する
+###1. リポジトリを用意する
 
 このシステムを自分のGitHubリポジトリにアップロードします。
 
-2. user_config.pyを設定する
+###2. user_config.pyを設定する
 
 購入後に主に変更するのは "user_config.py" です。
 
 記事の方向性、テーマ、切り口、AIサービス、文字数、品質基準などを設定できます。
 
-NOTE_CONCEPT
+*NOTE_CONCEPT*
 
 作成するnote記事全体のコンセプトを設定します。
 
