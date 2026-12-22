@@ -1,8 +1,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from google.genai import types
-
 from utils.logger import (
     log_info,
     log_error,
@@ -10,7 +8,11 @@ from utils.logger import (
 
 from main_system.config import GEMINI_MODEL_LATEST
 
-from utils.gemini_client import call_gemini
+from utils.gemini_client import (
+    call_gemini,
+    GeminiDailyQuotaExceeded,
+    GeminiServiceUnavailableCircuitOpen,
+)
 
 from utils.json_parser import parse_json
 
@@ -19,6 +21,7 @@ from utils.knowledge_manager import (
     needs_update,
     needs_retry,
     mark_update_failed,
+    get_service,
 )
 
 
@@ -28,21 +31,20 @@ def create_prompt(service_name):
     """
 
     return f"""
-あなたはAIサービスの公式情報を整理する専門家です。
+あなたはAIサービスに関する知識を整理するアシスタントです。
 
-Google Searchを利用し、
-「{service_name}」の現在の最新情報を取得してください。
+「{service_name}」について、あなたが学習済みの知識から把握している情報を整理してください。
+この処理ではWeb検索・Google Search grounding・外部サイトへのアクセスは行いません。
+したがって、現在の提供状況や料金をリアルタイムに確認できたかのように表現してはいけません。
 
 【最重要ルール】
 
-・まずサービス名から公式サイトを特定してください。
-・公式サイトを最優先してください。
-・公式ドキュメントを優先してください。
-・公式料金ページ、公式ヘルプ、公式ブログなども確認してください。
-・公式情報が存在する場合、第三者サイトを主要な根拠として使用しないでください。
-・公式情報で確認できない内容を推測しないでください。
+・確実性の低いモデル名、料金、機能、制限事項は追加しないでください。
 ・URLを推測して作成しないでください。
-・検索結果のURLを実際に確認してください。
+・公式情報を実際に確認したと主張しないでください。
+・根拠を確認できない情報は、無理に項目を埋めず空のリストにしてください。
+・sourcesは必ず空のリストにしてください。
+・last_verifiedは空文字にしてください。実際の外部確認を行っていないためです。
 
 【取得対象】
 
@@ -64,8 +66,7 @@ Google Searchを利用し、
 ・提供終了・新規利用不可のものは "discontinued"
 ・現在利用可能なものは "available"
 
-statusが判断できない場合は推測せず、
-"available"を使用してください。
+statusを確実に判断できない項目は、推測で追加せず省略してください。
 
 【出力】
 
@@ -79,13 +80,7 @@ Markdown、コードブロック、説明、コメントは禁止です。
   "status": "available",
   "last_verified": "",
   "updated_at": "",
-  "sources": [
-    {{
-      "name": "",
-      "url": "",
-      "verified_at": ""
-    }}
-  ],
+  "sources": [],
   "models": [
     {{
       "id": "",
@@ -222,7 +217,7 @@ def fetch_service_info(
     service_id,
 ):
     """
-    サービス名だけを使って最新情報を取得する。
+    サービス名を使い、モデルの学習済み知識を整理する。
     """
 
     prompt = create_prompt(service_id)
@@ -231,13 +226,6 @@ def fetch_service_info(
         client,
         model=GEMINI_MODEL_LATEST,
         contents=prompt,
-        config=types.GenerateContentConfig(
-            tools=[
-                types.Tool(
-                    google_search=types.GoogleSearch()
-                )
-            ]
-        ),
     )
 
     if not response.text:
@@ -332,7 +320,24 @@ def fetch_service_info(
     ).date().isoformat()
 
     service_data["updated_at"] = now
-    service_data["last_verified"] = now
+
+    # groundingを使用しないため、今回の更新を外部情報の検証済みとは扱わない。
+    # 既存のlast_verifiedは保持し、新規サービスでは未設定のままにする。
+    previous_service = get_service(service_id)
+    previous_verified = (
+        previous_service.get("last_verified")
+        if isinstance(previous_service, dict)
+        else None
+    )
+    if previous_verified:
+        service_data["last_verified"] = previous_verified
+    else:
+        service_data.pop("last_verified", None)
+
+    # 外部ソースを確認していないため、生成モデルが返したURLは保存しない。
+    service_data["sources"] = []
+    service_data["verification_status"] = "model_knowledge_only"
+    service_data["verification_mode"] = "model_knowledge_only"
     service_data["update_failed"] = False
 
     log_info(
@@ -347,7 +352,7 @@ def fetch_latest_info(
     services,
 ):
     """
-    指定サービスの最新情報を取得し、
+    指定サービスに関する学習済み知識を整理し、
     AI知識DBへ反映する。
     """
 
@@ -363,7 +368,7 @@ def fetch_latest_info(
             continue
 
         log_info(
-            f"{service_id} の最新情報を取得します"
+            f"{service_id} に関する知識を整理します"
         )
 
         try:
@@ -372,16 +377,24 @@ def fetch_latest_info(
                 service_id,
             )
 
-        except Exception as e:
+        except GeminiServiceUnavailableCircuitOpen:
+            # 503サーキットブレーカーはmainまで伝播させ、以降の全処理を止める。
+            raise
 
+        except GeminiDailyQuotaExceeded as e:
+            log_error(
+                f"{service_id} の最新情報取得で日次クォータ超過: {e}"
+            )
+            mark_update_failed(service_id)
+            # 同じ日次上限で残りのサービスを連続呼び出ししない。
+            break
+
+        except Exception as e:
             log_error(
                 f"{service_id} の最新情報取得失敗"
             )
             log_error(str(e))
-
-            mark_update_failed(
-                service_id
-            )
+            mark_update_failed(service_id)
             continue
 
         if service_data is None:
