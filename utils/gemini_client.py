@@ -1,7 +1,7 @@
 import time
 
-from config import MAX_RETRY
-from config import GEMINI_RETRY_WAIT
+from main_system.config import MAX_RETRY
+from main_system.config import GEMINI_RETRY_WAIT
 
 from utils.logger import log_warning
 
