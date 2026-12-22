@@ -90,3 +90,4 @@ def evaluate_article(
             angle,
             knowledge,
             past_articles
+        )
